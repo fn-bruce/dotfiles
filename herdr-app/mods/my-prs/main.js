@@ -17,10 +17,14 @@
 // Keys (list):   j/k move   enter/l open   h/l fold   1 2 set / all   g by repo   r for me   m mine
 //                @ person   / search   b bots   D diff   c conversation   o browser   y copy URL   R refresh   W ready   q close
 //                M merge   x mark (then y copies the marked as a bullet list, W readies, M merges, esc clears)
-// Keys (PR):     j k d u scroll   enter diff   f files   c conversation   x checks   v review   M merge   W ready for review
+// Keys (PR):     j k d u scroll   enter/l diff   f files   c conversation   x checks   v review   M merge   W ready for review
 // Every view: j/k move a line or row, d/u half a page.
 //                : ask Claude   o browser   y copy URL   r refresh   n/N next, prev   esc/h back   q close
-// Keys (diff):   j/k line   d/u page   ] [ file   n/N hunk   c comment on line   x viewed   v review   esc back
+// Keys (diff):   j/k line   d/u page   ] [ file   enter/l expand   h collapse   Z all   n/N hunk   c comment on line   x viewed   v review   e nvim   esc back
+//
+// Diff code is colored by `bat` (tokyonight_night theme), one file at a time as it comes on screen; without
+// bat the lines stay plain. e opens the file at the cursor line in `nvim -R`, peeked over the tab: the file
+// is fetched from GitHub at the PR head (the base branch for a removed line), and :q comes back here.
 // Test hook:     herdr-app do my-prs.key-<keystroke>
 //
 // Config: mods/my-prs/local.json (gitignored), overridden by --props. Without an owner the list says so.
@@ -32,11 +36,13 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Textarea, TextareaState } from "gpui-base";
-import { props, theme, exec, hc, run, focused, panes, agents, checking, nextCommand, appHome, fonts, settings, openOverlay, readTextFile } from "herdr";
+import { props, theme, exec, hc, run, focused, terminals, panes, agents, checking, nextCommand, appHome, fonts, settings, openOverlay, readTextFile } from "herdr";
 import * as fs from "fs/promises";
 
 const LINE = 44;
 const DIFF_LINE = 18;
+const BAT_THEME = "tokyonight_night";
+const BREW_PATH = 'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"';
 const ROW = 48; // a list row: two lines
 let LOGIN_SUFFIX = null; // e.g. "-corp": stripped from logins for display (config loginSuffix)
 const LIST_FIELDS = "number,title,author,isDraft,updatedAt,createdAt,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,reviewRequests,headRefName,baseRefName,url,labels,mergeable";
@@ -110,6 +116,35 @@ function checksCount(contexts) {
   return `${ok}/${list.length}`;
 }
 
+// One line of bat's colored output as [text, color] runs, same-color neighbors merged.
+// Truecolor (38;2) is what bat's tmTheme themes print; 38;5 and 30-37/90-97 map through the theme's ansi colors.
+function ansiRuns(s, ansi) {
+  const out = []; let color = null, last = 0, m;
+  // Whitespace takes any color, so it joins its neighbor: fewer elements a line.
+  const push = (txt) => {
+    if (!txt) return;
+    const p = out[out.length - 1];
+    if (p && (p[1] === color || !txt.trim())) p[0] += txt;
+    else if (p && !p[0].trim()) { p[0] += txt; p[1] = color; }
+    else out.push([txt, color]);
+  };
+  const re = /\x1b\[([\d;]*)m/g;
+  while ((m = re.exec(s))) {
+    push(s.slice(last, m.index)); last = re.lastIndex;
+    const c = m[1].split(";").map(Number);
+    for (let i = 0; i < c.length; i++) {
+      const n = c[i];
+      if (n === 0 || n === 39) color = null;
+      else if (n === 38 && c[i + 1] === 2) { color = "#" + c.slice(i + 2, i + 5).map((x) => x.toString(16).padStart(2, "0")).join(""); i += 4; }
+      else if (n === 38 && c[i + 1] === 5) { color = ansi[c[i + 2]] ?? null; i += 2; }
+      else if (n >= 30 && n <= 37) color = ansi[n - 30] ?? null;
+      else if (n >= 90 && n <= 97) color = ansi[n - 82] ?? null;
+    }
+  }
+  push(s.slice(last));
+  return out;
+}
+
 // A unified diff as files, each with hunks and numbered lines.
 function parseDiff(text) {
   const files = [];
@@ -155,7 +190,7 @@ export default class PRs extends View {
     this.pr = null; // normalized PR
     this.fetchedAt = 0;
     this.files = { cursor: 0, viewed: new Set(), folded: new Set(), sort: "path" };
-    this.diff = null; // { files: [...], flat: [{file, line}], cursor }
+    this.diff = null; // { files: [...], open: Set of expanded file indexes, flat: [{fi, head} | {fi, li}], cursor }
     this.pending = []; // review comments not yet submitted: { path, line, side, body }
     this.review = null; // { verdict, state (textarea), inSummary }
     this.threads = { cursor: 0, folded: new Set() };
@@ -613,17 +648,95 @@ export default class PRs extends View {
       const text = await this.gh(["pr", "diff", String(this.number), "-R", this.full()], 90000);
       if (key !== this.key_()) return;
       const files = parseDiff(text);
-      const flat = [];
-      files.forEach((f, fi) => { flat.push({ fi, head: true }); f.lines.forEach((l, li) => flat.push({ fi, li })); });
-      this.diff = { files, flat, cursor: 0 };
+      // Files start collapsed to their headers; enter/l opens one.
+      this.diff = { files, open: new Set(), flat: [], cursor: 0 };
+      this.rebuildDiff();
       this.busy = null; cx.notify();
     } catch (e) { this.busy = null; this.error = errText(e); cx.notify(); }
   }
+  // Colors one file's lines with bat, in the background; diffBody asks for each file it draws.
+  // The new side (context + added) and the old side (removed) go through bat separately, so each reads
+  // as one coherent file; bat picks the language from the path.
+  async highlightFile(fi) {
+    const D = this.diff; const f = D?.files[fi];
+    if (!f || f.hl || f.binary) return;
+    f.hl = "pending";
+    const lines = f.lines.filter((l) => l.kind !== "hunk");
+    if (this.isWin() || lines.length > 8000) { f.hl = "off"; return; }
+    const t = theme(); const ansi = Array.from({ length: 16 }, (_, i) => t[`ansi${i}`] ?? null);
+    try {
+      for (const [side, ls] of [["new", lines.filter((l) => l.kind !== "del")], ["old", lines.filter((l) => l.kind === "del")]]) {
+        if (!ls.length) continue;
+        const src = await this.tmpFile(`hl-${Date.now()}-${fi}-${side}.txt`, ls.map((l) => l.text).join("\n") + "\n");
+        // COLORTERM: without it (a GUI app's env) bat prints 256-color codes instead of the theme's exact colors.
+        const r = await exec("sh", ["-c", `${BREW_PATH}; COLORTERM=truecolor bat --color=always --style=plain --paging=never --wrap=never --tabs=4 --theme="$0" --file-name "$1" "$2" > "$2.out"`, BAT_THEME, f.path, src], { timeout: 20000 });
+        const out = r.code === 0 ? (await fs.readFile(`${src}.out`, "utf8")).split("\n") : null;
+        fs.unlink(src).catch(() => {}); fs.unlink(`${src}.out`).catch(() => {});
+        if (!out) throw new Error(lastLine(r.stderr));
+        ls.forEach((l, i) => { l.runs = ansiRuns(out[i] ?? "", ansi); });
+      }
+      f.hl = "done";
+    } catch { f.hl = "off"; }
+    if (this.diff === D) this.acx?.notify();
+  }
+  // e in the diff: the file at the cursor line in nvim -R, peeked over the tab. The file comes from GitHub at the
+  // PR head (a removed line opens the base branch), kept under cache/prs/files so nvim sees the real name and filetype.
+  async openInNvim(cx) {
+    cx = this.acx ?? cx;
+    const D = this.diff; const cur = D?.flat[D.cursor];
+    if (!cur || !this.pr) return;
+    const f = D.files[cur.fi];
+    if (f.binary) { this.flash("Binary file", cx); return; }
+    let l = cur.head ? null : f.lines[cur.li];
+    if (l?.kind === "hunk") l = f.lines.slice(cur.li + 1).find((x) => x.kind !== "hunk") ?? null;
+    const old = l?.kind === "del" || !f.lines.some((x) => x.newN != null);
+    const ref = old ? this.pr.base : this.pr.sha;
+    const n = (old ? l?.oldN : l?.newN) ?? 1;
+    this.busy = "fetching file"; cx.notify();
+    try {
+      const text = await this.gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/${this.full()}/contents/${f.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`], 60000);
+      const dir = `${this.cacheDir()}/files/${this.repo}-${this.number}-${old ? "base" : "head"}`;
+      const file = `${dir}/${f.path}`;
+      await fs.mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true });
+      await fs.writeFile(file, text);
+      const name = "prs-nvim";
+      // A previous one may still run (a peek closed with × leaves nvim running): end it, then free the name.
+      await hc(["kill", name]).catch(() => {});
+      for (let i = 0; i < 20; i++) { const x = await hc(["rm", name]).catch(() => null); if (!x || x.code === 0 || !/still running/.test(x.stdout + x.stderr)) break; await cx.sleep(100); }
+      const r = await hc(["run", "--json", "--bg", "--no-parent", "--name", name, "--cwd", dir, "--", "/bin/zsh", "-lic", `exec nvim -R +${n} -c "lua vim.diagnostic.enable(false)" "$0"`, file]);
+      const addr = JSON.parse(r.stdout || "{}").address;
+      if (!addr) throw new Error(lastLine(r.stderr) || "hc run failed");
+      // The app learns of a new terminal a moment after hc starts it; peeking before then fails.
+      for (let i = 0; i < 30 && !terminals().some((x) => x.address === addr || x.id === addr); i++) await cx.sleep(100);
+      this.busy = null; cx.notify();
+      run("terminal.peek", { terminal: addr });
+    } catch (e) { this.busy = null; this.error = errText(e); cx.notify(); }
+  }
+  // The flat rows: each file's header, then its lines when expanded. Keeps the cursor on the same row
+  // (or on its file's header when that file just collapsed).
+  rebuildDiff() {
+    const D = this.diff; const was = D.flat[D.cursor];
+    D.flat = [];
+    D.files.forEach((f, fi) => { D.flat.push({ fi, head: true }); if (D.open.has(fi)) f.lines.forEach((l, li) => D.flat.push({ fi, li })); });
+    if (!was) { D.cursor = 0; return; }
+    const at = D.flat.findIndex((e) => e.fi === was.fi && (was.head ? e.head : e.li === was.li));
+    D.cursor = at >= 0 ? at : this.diffFileStart(was.fi);
+  }
+  // Expands or collapses one file; an expanded file's header goes to the top with its code below.
+  foldDiffFile(fi, open) {
+    const D = this.diff;
+    if (open) D.open.add(fi); else D.open.delete(fi);
+    this.rebuildDiff();
+    D.cursor = this.diffFileStart(fi);
+    if (open) this.pinDiffCursorTop(); else this.keepDiffCursorVisible();
+  }
   // The flat index of a file's header, so f and ] [ can jump.
   diffFileStart(fi) { return Math.max(0, this.diff.flat.findIndex((e) => e.fi === fi && e.head)); }
+  // Scrolls so the cursor line (a file's header after ] [) sits at the top, its code below it.
+  pinDiffCursorTop() { this.y = Math.max(0, this.diff.cursor * DIFF_LINE + 8); } // the content's on_size_change clamps it
   openDiff(path, cx) {
     this.view = "diff"; this.y = 0;
-    const go = () => { if (path && this.diff) { const fi = this.diff.files.findIndex((f) => f.path === path); if (fi >= 0) { this.diff.cursor = this.diffFileStart(fi); this.keepDiffCursorVisible(); } } };
+    const go = () => { if (path && this.diff) { const fi = this.diff.files.findIndex((f) => f.path === path); if (fi >= 0) this.foldDiffFile(fi, true); } };
     if (!this.diff) this.loadDiff(cx).then(() => { go(); (this.acx ?? cx).notify(); });
     else go();
   }
@@ -1201,7 +1314,7 @@ export default class PRs extends View {
     if (fromList && k === "n") { this.stepInList(1, cx); return true; }
     if (fromList && (k === "shift-n" || ch === "N")) { this.stepInList(-1, cx); return true; }
     if (k === "f") this.openFiles();
-    else if (k === "enter" || k === "shift-d" || ch === "D") this.openDiff(null, cx);
+    else if (k === "enter" || k === "l" || k === "shift-d" || ch === "D") this.openDiff(null, cx);
     else if (k === "c") { this.view = "threads"; this.y = 0; }
     else if (k === "x") { this.view = "checks"; this.y = 0; }
     else if (k === "v") this.startReview();
@@ -1279,8 +1392,8 @@ export default class PRs extends View {
     else if (k === "ctrl-b" || k === "pageup") move(-lines);
     else if (k === "g") { if (was) { D.cursor = 0; this.y = 0; } else this.pendingG = true; }
     else if (k === "shift-g" || ch === "G") { D.cursor = n - 1; this.keepDiffCursorVisible(); }
-    else if (ch === "]") { const fi = Math.min(D.files.length - 1, (cur?.fi ?? 0) + 1); D.cursor = this.diffFileStart(fi); this.keepDiffCursorVisible(); }
-    else if (ch === "[") { const fi = Math.max(0, (cur?.fi ?? 0) - (cur?.head ? 1 : 0)); D.cursor = this.diffFileStart(fi); this.keepDiffCursorVisible(); }
+    else if (ch === "]") { const fi = Math.min(D.files.length - 1, (cur?.fi ?? 0) + 1); D.cursor = this.diffFileStart(fi); this.pinDiffCursorTop(); }
+    else if (ch === "[") { const fi = Math.max(0, (cur?.fi ?? 0) - (cur?.head ? 1 : 0)); D.cursor = this.diffFileStart(fi); this.pinDiffCursorTop(); }
     else if (k === "n" || k === "shift-n" || ch === "N") {
       const d = k === "n" ? 1 : -1;
       for (let i = D.cursor + d; i >= 0 && i < n; i += d) { const x = D.flat[i]; if (x.head || D.files[x.fi].lines[x.li]?.kind === "hunk") { D.cursor = i; break; } }
@@ -1293,8 +1406,23 @@ export default class PRs extends View {
       const side = l.kind === "del" ? "LEFT" : "RIGHT";
       this.startCompose("inline", { line: { path: file().path, n: side === "LEFT" ? l.oldN : l.newN, side, text: l.text, kind: l.kind } }, cx);
     }
-    else if (k === "x") { const p = file().path; this.files.viewed.has(p) ? this.files.viewed.delete(p) : this.files.viewed.add(p); this.saveViewed(); }
+    else if (k === "enter" || k === "l" || k === "tab") { const fi = cur?.fi ?? 0; this.foldDiffFile(fi, !(cur?.head && D.open.has(fi))); }
+    else if (k === "h" && cur && D.open.has(cur.fi)) this.foldDiffFile(cur.fi, false);
+    else if (k === "shift-z" || ch === "Z") {
+      // Z: expand every file, or collapse them all when every one is open.
+      const all = D.open.size === D.files.length;
+      D.open = all ? new Set() : new Set(D.files.map((_, i) => i));
+      this.rebuildDiff(); this.keepDiffCursorVisible();
+    }
+    else if (k === "x") {
+      // Marking a file viewed collapses it, like GitHub; unmarking leaves it as it is.
+      const p = file().path; const fi = cur?.fi ?? 0;
+      if (this.files.viewed.has(p)) this.files.viewed.delete(p);
+      else { this.files.viewed.add(p); if (D.open.has(fi)) this.foldDiffFile(fi, false); }
+      this.saveViewed();
+    }
     else if (k === "v") this.startReview();
+    else if (k === "e") this.openInNvim(cx);
     else if (k === "f") this.openFiles();
     else if (k === "o") this.openUrl(`${this.prUrl()}/files`);
     else if (k === "r") { this.diff = null; this.loadDiff(cx); }
@@ -1439,13 +1567,13 @@ export default class PRs extends View {
         ["@", "pick a person"], ["/", "search"], ["esc", "reset filters"], ["b", "show bots"], ["D", "open the diff"], ["c", "open the conversation"], ["o", "open in browser"], ["R", "refresh"], ["W", "draft: ready for review"],
         ["M", "squash merge"], ["x", "mark / unmark (y, W, M act on marked)"], ["a", "next account (profiles in local.json)"], ["e", "choose this account's repos"]]],
       ["pr", "PR", [...(fromList ? [["esc/h", "back to the list"], ["n/N", "next, previous PR"]] : [["esc/h", "back"], ["L", "the list"]]),
-        ["j/k d/u", "scroll"], ["gg/G", "top, end"], ["enter/D", "diff"], ["f", "files"], ["c", "conversation"], ["a", "new comment"], ["x", "checks"],
+        ["j/k d/u", "scroll"], ["gg/G", "top, end"], ["enter/l/D", "diff"], ["f", "files"], ["c", "conversation"], ["a", "new comment"], ["x", "checks"],
         ["v", "review: approve or request changes"], ["M", "squash merge"], ["W", "draft: ready for review"], [":", "ask Claude"], ["o", "open in browser"], ["r", "refresh"]]],
       ["repos", "REPOS", [["j/k", "move"], ["d/u", "half page"], ["g/G", "top, end"], ["space/x", "check / uncheck"], ["A", "check / uncheck every shown repo"], ["c", "uncheck all (list shows all repos)"],
         ["/", "filter by name"], ["enter/s", "save to local.json and go back"], ["esc/h", "back without saving"]]],
       ["files", "FILES", [["j/k", "move"], ["d/u", "half page"], ["g/G", "top, end"], ["enter/l", "diff of the file"], ["D", "diff from here"], ["x", "mark viewed"],
         ["h", "fold folder"], ["s", "sort by path / size"], ["esc/f", "back"]]],
-      ["diff", "DIFF", [["j/k", "line"], ["d/u", "half page"], ["ctrl-f/b", "page"], ["gg/G", "top, end"], ["] [", "next, previous file"], ["n/N", "next, previous hunk"],
+      ["diff", "DIFF", [["j/k", "line"], ["d/u", "half page"], ["ctrl-f/b", "page"], ["gg/G", "top, end"], ["] [", "next, previous file"], ["enter/l", "expand, collapse the file"], ["h", "collapse the file"], ["Z", "expand all, collapse all"], ["n/N", "next, previous hunk"], ["e", "open the file in nvim (read only)"],
         ["c", "comment on the line"], ["x", "mark file viewed"], ["v", "review"], ["f", "files"], ["o", "open in browser"], ["r", "refresh"], ["esc/h", "back"]]],
       ["threads", "CONVERSATION", [["j/k", "thread"], ["d/u", "half page"], ["g/G", "top, end"], ["enter", "reply"], ["a", "new comment"], ["R", "resolve / unresolve"],
         ["+", "👍"], ["e", "pick a reaction"], ["h/l", "fold thread"], ["D", "diff of the thread"], ["o", "open in browser"], ["r", "refresh"], ["esc/c", "back"]]],
@@ -1462,9 +1590,9 @@ export default class PRs extends View {
     return {
       repos: this.repos?.filtering ? [["type", "filter"], ["enter", "keep"], ["esc", "clear"]] : [["j/k", "move"], ["space", "check"], ["A", "all shown"], ["/", "filter"], ["enter", "save"], ["esc", "back"], more],
       list: [["j/k", "move"], ["enter", "open"], ["n", this.list.needs ? "show all" : "needs review"], ["r", "for me"], ["/", "search"], ["x", "mark"], ...(L.marked.size ? [["y", "copy marked"], ["W", "ready marked"], ["M", "merge marked"]] : []), ["R", "refresh"], ["e", "repos"], more],
-      pr: [["esc", fromList ? "list" : "back"], ...(fromList ? [["n/N", "next, prev"]] : []), ["enter", "diff"], ["c", "talk"], ["v", "review"], ["M", "merge"], ...(this.pr?.draft ? [["W", "ready"]] : []), more],
+      pr: [["esc", fromList ? "list" : "back"], ...(fromList ? [["n/N", "next, prev"]] : []), ["enter/l", "diff"], ["c", "talk"], ["v", "review"], ["M", "merge"], ...(this.pr?.draft ? [["W", "ready"]] : []), more],
       files: [["j/k", "move"], ["enter", "diff"], ["x", "viewed"], ["esc", "back"], more],
-      diff: [["j/k", "line"], ["n/N", "hunk"], ["] [", "file"], ["c", "comment"], ["v", "review"], ["esc", "back"], more],
+      diff: [["j/k", "line"], ["enter", "expand"], ["] [", "file"], ["c", "comment"], ["e", "nvim"], ["v", "review"], ["esc", "back"], more],
       threads: this.reactPick != null ? [["h/l", "pick"], ["enter", "toggle"], ["esc", "close"]] : [["j/k", "thread"], ["enter", "reply"], ["a", "new"], ["R", "resolve"], ["esc", "back"], more],
       checks: [["j/k", "move"], ["enter", "log"], ["R", "re-run"], ["o", "browser"], ["i", "Claude: look into it"], [":", "ask Claude"], ["esc", "back"], more],
       log: [["j/k d/u", "scroll"], ["o", "browser"], ["i", "Claude: look into it"], [":", "ask Claude"], ["esc", "back"], more],
@@ -1707,13 +1835,17 @@ export default class PRs extends View {
       const e = D.flat[i];
       const cur = i === D.cursor; const f = D.files[e.fi];
       if (e.head) {
+        const open = D.open.has(e.fi);
         col.child(this.mono_(h_flex().id(`dh-${e.fi}`).h(DIFF_LINE).gap(8).items_center().px(8).mx(-18).w_full().bg(t.chrome).text_size(11)
           .when(cur, (el) => el.border_1().border_color(t.accent))
+          .on_click((_ev, cx) => { this.foldDiffFile(e.fi, !open); cx.notify(); })
+          .child(div().w(10).flex_none().text_color(t.dim).child(open ? "▾" : "▸"))
           .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(f.path))
           .child(div().text_color(t.done).child(`+${f.add}`)).child(div().text_color(t.blocked).child(`−${f.del}`))
           .child(div().text_color(this.files.viewed.has(f.path) ? t.done : t.dim).child(this.files.viewed.has(f.path) ? "✓ viewed" : "◻"))));
         continue;
       }
+      if (!f.hl) this.highlightFile(e.fi);
       const l = f.lines[e.li];
       if (l.kind === "hunk") { col.child(this.mono_(div().h(DIFF_LINE).px(8).mx(-18).bg(t.chrome + "80").text_size(10.5).text_color(t.accent).whitespace_nowrap().overflow_hidden().child(l.text).when(cur, (el) => el.border_1().border_color(t.accent)))); continue; }
       const pend = this.pending.find((p) => p.path === f.path && p.line === (l.kind === "del" ? l.oldN : l.newN) && p.side === (l.kind === "del" ? "LEFT" : "RIGHT"));
@@ -1724,10 +1856,23 @@ export default class PRs extends View {
         .child(div().w(34).flex_none().text_right().pr(4).text_size(10).text_color(t.dim + "b0").child(l.oldN != null ? String(l.oldN) : ""))
         .child(div().w(34).flex_none().text_right().pr(6).text_size(10).text_color(t.dim + "b0").border_r(1).border_color(t.border).child(l.newN != null ? String(l.newN) : ""))
         .child(div().w(14).flex_none().text_center().text_color(color).child(l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""))
-        .child(div().flex_1().min_w(0).overflow_hidden().text_color(cur ? t.foreground : l.kind === "ctx" ? t.muted : color).child(l.text.length > 400 ? l.text.slice(0, 400) + " …" : l.text.replace(/\t/g, "    ")))
+        .child(l.runs ? this.codeRuns(l.runs, cur ? t.foreground : t.muted)
+          : div().flex_1().min_w(0).overflow_hidden().text_color(cur ? t.foreground : l.kind === "ctx" ? t.muted : color).child(l.text.length > 400 ? l.text.slice(0, 400) + " …" : l.text.replace(/\t/g, "    ")))
         .when(Boolean(pend), (el) => el.child(div().flex_none().px(6).text_size(10).text_color(t.working).child("● pending")))));
     }
     return col;
+  }
+
+  // A highlighted code line: bat's color runs, cut at 400 characters like the plain line.
+  codeRuns(runs, base) {
+    const row = h_flex().flex_1().min_w(0).overflow_hidden();
+    let left = 400;
+    for (const [s, c] of runs) {
+      if (left <= 0) { row.child(div().flex_none().text_color(base).child(" …")); break; }
+      const part = s.length > left ? s.slice(0, left) : s; left -= part.length;
+      row.child(div().flex_none().whitespace_nowrap().text_color(c ?? base).child(part.replace(/\t/g, "    ")));
+    }
+    return row;
   }
 
   commentCard(t, id, c, cur, opts = {}) {
