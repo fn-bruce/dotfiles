@@ -16,12 +16,25 @@
 // its contents are wiped every time a new scratch starts.
 
 import { View, div } from "gpui-kit";
-import { props, run, exec, home, closeOverlay, checking } from "herdr";
+import { props, run, exec, home, closeOverlay, checking, window, terminals } from "herdr";
 
-const SCRATCH_DIR = "/tmp/claude-scratch";
 const NAME = "scratch-claude";
-// GUI apps don't get the shell PATH (nvm), so start claude through a login+interactive zsh.
-const ARGV = ["/bin/zsh", "-lic", "exec claude"];
+const WIN = (window()?.platform ?? (globalThis.process?.platform === "win32" ? "windows" : "macos")) === "windows";
+// Windows: the native claude.exe on this computer, in %TEMP%\claude-scratch; cmd does the wipe.
+// macOS: GUI apps don't get the shell PATH (nvm), so start claude through a login+interactive zsh.
+const SCRATCH_DIR = WIN ? `${home()}\\AppData\\Local\\Temp\\claude-scratch` : "/tmp/claude-scratch";
+const ARGV = WIN ? [`${home()}\\.local\\bin\\claude.exe`] : ["/bin/zsh", "-lic", "exec claude"];
+const HERDR_APP = WIN ? `${home()}\\AppData\\Local\\Programs\\herdr-app\\herdr-app.exe` : `${home()}/.local/bin/herdr-app`;
+
+async function wipeScratch() {
+  if (WIN) {
+    await exec("cmd", ["/c", "rmdir", "/s", "/q", SCRATCH_DIR]).catch(() => {});
+    await exec("cmd", ["/c", "mkdir", SCRATCH_DIR]);
+  } else {
+    await exec("rm", ["-rf", SCRATCH_DIR]).catch(() => {});
+    await exec("mkdir", ["-p", SCRATCH_DIR]);
+  }
+}
 
 async function hcJson(args) {
   const r = await exec("hc", [args[0], "--json", ...args.slice(1)]).catch(() => null);
@@ -35,20 +48,26 @@ function peek(addr, own) {
   run("terminal.peek", { terminal: addr });
 }
 
-async function open(own) {
+async function open(own, cx) {
   const t = await hcJson(["get", NAME]);
   if (t?.state === "live") return peek(t.address, own);
   if (t) await exec("hc", ["rm", NAME]).catch(() => {});
-  await exec("rm", ["-rf", SCRATCH_DIR]).catch(() => {});
-  await exec("mkdir", ["-p", SCRATCH_DIR]);
+  await wipeScratch();
   const n = await hcJson(["run", "--bg", "--no-parent", "--name", NAME, "--label", "scratch=1", "--cwd", SCRATCH_DIR, "--", ...ARGV]);
-  if (n?.address) peek(n.address, own);
+  if (!n?.address) return;
+  // The app learns about a new terminal a moment after hc starts it; peeking before that fails
+  // with "no running terminal". Wait up to ~3s for it to show up in terminals().
+  // (No setTimeout in mods: wait on the spawn's own cx.timer.)
+  for (let i = 0; i < 30 && !terminals().some((x) => x.address === n.address); i++) {
+    await new Promise((r) => cx.timer.after(100, () => r()));
+  }
+  peek(n.address, own);
 }
 
 // Is a peek up? focused() can't tell: the leader popup hands the keyboard back to the pane below
 // before this runs. `herdr-app status` lists a peek as a "layout" overlay.
 async function peekOpen() {
-  const r = await exec(`${home()}/.local/bin/herdr-app`, ["status"]).catch(() => null);
+  const r = await exec(HERDR_APP, ["status"]).catch(() => null);
   try { return JSON.parse(r?.stdout ?? "").overlays?.includes("layout") ?? false; } catch { return false; }
 }
 
@@ -63,7 +82,7 @@ export default class Scratch extends View {
           closeOverlay(own);
           run("overlay.close", {});
         } else {
-          await open(own);
+          await open(own, cx);
         }
       } finally { closeOverlay(own); }
       cx.notify();

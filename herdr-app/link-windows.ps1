@@ -34,6 +34,9 @@ $links = [ordered]@{
   "mods\my-brain-chat"       = "mods\my-brain-chat"
   "mods\my-help"             = "mods\my-help"
   "mods\my-leader"           = "mods\my-leader"
+  "mods\my-scratch"          = "mods\my-scratch"
+  "mods\my-palette"          = "mods\my-palette"
+  "mods\my-speed"            = "mods\my-speed"
 }
 
 $script:copied = @()
