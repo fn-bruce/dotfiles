@@ -68,3 +68,24 @@ vim.o.smartindent = true
 vim.o.tabstop = 2
 
 vim.o.conceallevel = 2
+
+-- on Windows, use PowerShell for :!, :terminal and toggleterm instead of cmd.exe (see :h shell-powershell)
+if vim.fn.has 'win32' == 1 then
+  -- the Microsoft Store pwsh is an app alias that executable() can't see, so also look for it directly
+  local store_pwsh = vim.fs.joinpath(vim.env.LOCALAPPDATA or '', 'Microsoft', 'WindowsApps', 'pwsh.exe')
+  local has_pwsh = vim.fn.executable 'pwsh' == 1 or vim.uv.fs_lstat(store_pwsh) ~= nil
+  vim.o.shell = has_pwsh and 'pwsh' or 'powershell'
+  -- -NoProfile only affects :! commands; :terminal/toggleterm still load the profile (oh-my-posh)
+  vim.o.shellcmdflag =
+    "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command [Console]::InputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new();$PSDefaultParameterValues['Out-File:Encoding']='utf8';Remove-Alias -Force -ErrorAction SilentlyContinue tee;"
+  vim.o.shellredir = '2>&1 | %%{ "$_" } | Out-File %s; exit $LastExitCode'
+  vim.o.shellpipe = '2>&1 | %%{ "$_" } | tee %s; exit $LastExitCode'
+  vim.o.shellquote = ''
+  vim.o.shellxquote = ''
+
+  -- treesitter builds parsers with a C compiler. Without Visual Studio there are no
+  -- Windows C headers, so plain clang fails; zig ships its own libc headers.
+  if not vim.env.CC and vim.fn.executable 'zig' == 1 then
+    vim.env.CC = 'zig cc'
+  end
+end

@@ -12,7 +12,7 @@ return {
       -- provider = _99.Providers.ClaudeCodeProvider,  -- default: OpenCodeProvider
       logger = {
         level = _99.DEBUG,
-        path = '/tmp/' .. basename .. '.99.debug',
+        path = vim.fs.joinpath(vim.uv.os_tmpdir(), basename .. '.99.debug'),
         print_on_error = true,
       },
       -- When setting this to something that is not inside the CWD tools

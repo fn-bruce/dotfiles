@@ -1,6 +1,8 @@
 return {
   'obsidian-nvim/obsidian.nvim',
   version = '*',
+  -- only where the vault exists (it isn't on the Windows work machine)
+  cond = vim.fn.isdirectory(vim.fn.expand '~/Notes/bruce-brain') == 1,
   ft = 'markdown', -- so opening a note loads the plugin and fires enter_note
   cmd = 'Obsidian',
   keys = {

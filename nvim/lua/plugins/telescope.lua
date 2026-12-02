@@ -14,7 +14,8 @@ return {
       -- `cond` is a condition used to determine whether this plugin should be
       -- installed and loaded.
       cond = function()
-        return vim.fn.executable 'make' == 1
+        -- Windows needs a real C toolchain; a stray non-GNU make (e.g. Embarcadero's) can't build this
+        return vim.fn.executable 'make' == 1 and (vim.fn.has 'win32' == 0 or vim.fn.executable 'gcc' == 1)
       end,
     },
     { 'nvim-telescope/telescope-ui-select.nvim' },
