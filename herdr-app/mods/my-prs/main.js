@@ -1079,7 +1079,7 @@ export default class PRs extends View {
   }
   closePane() { const target = this.myPane(); if (target) run("pane.close", { pane: target.pane }); }
   zoomPane() { const target = this.myPane(); if (target) run("pane.zoom", { pane: target.pane }); }
-  back() { run("pane.go", { direction: "left" }); }
+  back() { this.closePane(); } // the root of the pane: esc leaves by closing it, not by moving to a neighbour
   leavePr() { if (this.returnTo === "list") this.backToList(); else this.back(); }
 
   key(e, cx) {
@@ -1566,7 +1566,7 @@ export default class PRs extends View {
         this.multi() ? ["1-9", `account: ${this.profiles.join(" / ")}`] : ["1 2", `${this.setName} / all repos`], ["g", "group by repo / attention"], ["r", "needs my review"], ["m", "mine"], ["n", "needs review on / off (hides drafts, approved)"],
         ["@", "pick a person"], ["/", "search"], ["esc", "reset filters"], ["b", "show bots"], ["D", "open the diff"], ["c", "open the conversation"], ["o", "open in browser"], ["R", "refresh"], ["W", "draft: ready for review"],
         ["M", "squash merge"], ["x", "mark / unmark (y, W, M act on marked)"], ["a", "next account (profiles in local.json)"], ["e", "choose this account's repos"]]],
-      ["pr", "PR", [...(fromList ? [["esc/h", "back to the list"], ["n/N", "next, previous PR"]] : [["esc/h", "back"], ["L", "the list"]]),
+      ["pr", "PR", [...(fromList ? [["esc/h", "back to the list"], ["n/N", "next, previous PR"]] : [["esc/h", "close"], ["L", "the list"]]),
         ["j/k d/u", "scroll"], ["gg/G", "top, end"], ["enter/l/D", "diff"], ["f", "files"], ["c", "conversation"], ["a", "new comment"], ["x", "checks"],
         ["v", "review: approve or request changes"], ["M", "squash merge"], ["W", "draft: ready for review"], [":", "ask Claude"], ["o", "open in browser"], ["r", "refresh"]]],
       ["repos", "REPOS", [["j/k", "move"], ["d/u", "half page"], ["g/G", "top, end"], ["space/x", "check / uncheck"], ["A", "check / uncheck every shown repo"], ["c", "uncheck all (list shows all repos)"],

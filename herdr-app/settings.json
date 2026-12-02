@@ -3,6 +3,7 @@
   "sounds": {
     "enabled": true
   },
+  "font_family": "FiraCode Nerd Font",
   "font_ligatures": false,
   "terminal_line_height": 1.0,
   "terminal_cell_width": 1.0,

@@ -88,6 +88,7 @@
     "t": {"command": "pane.split", "args": {"direction": "right", "mod": "my-tickets"}},
     "g": {"command": "pane.split", "args": {"direction": "right", "mod": "my-prs"}},
     "u": "mod.open:my-urls",
+    "shift-a": {"command": "pane.split", "args": {"direction": "right", "mod": "advent-of-code"}},
     "i": "layout.toggle:brain-dock",
     "shift-b": {"command": "tab.new", "args": {"name": "Brain", "mod": "my-brain-chat", "props": {"vault": "/Users/brucen/Notes/bruce-brain"}}},
     "h": "pane.go:left",

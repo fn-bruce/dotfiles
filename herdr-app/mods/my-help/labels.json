@@ -5,6 +5,7 @@
   "pane.split:my-prs": "PRs pane",
   "pane.split:my-tickets": "tickets pane",
   "pane.split:my-drafts": "drafts pane",
+  "pane.split:advent-of-code": "Advent of Code pane",
   "pane.go": "focus pane",
   "pane.swap": "swap pane",
   "pane.zoom": "zoom pane",

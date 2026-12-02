@@ -17,7 +17,7 @@
 //               group to the orchestrator session (Herdr space orchSpace, tab orchTab; started when
 //               missing). The message starts "[my-tickets deploy]" and asks the orchestrator to run deploySkill.
 // Keys (item):  j k d u  scroll   p point   c comments   : ask Claude   e explain (Claude sums it up in plain words)   o browser   O first image
-//               r refresh   y copy URL   esc/h back to the terminal   q close the pane
+//               r refresh   y copy URL   esc/h close (at the top)   q close the pane
 // Keys (comments): j k move   a new   enter reply   + like   e react   r refresh   esc back
 // Keys (compose):  type; @ opens the people picker (j k pick, tab/enter insert); ctrl-enter post; esc discard
 //
@@ -865,7 +865,7 @@ export default class Tickets extends View {
     const target = mine.find((p) => p.pane === f) ?? (mine.length === 1 ? mine[0] : mine.find((p) => p.focused)) ?? null;
     if (target) run("pane.close", { pane: target.pane });
   }
-  back() { run("pane.go", { direction: "left" }); }
+  back() { this.closePane(); } // the root of the pane: esc leaves by closing it, not by moving to a neighbour
 
   key(e, cx) {
     const k = e.keystroke, ch = e.key_char;
@@ -1454,7 +1454,7 @@ export default class Tickets extends View {
         .child(div().text_color(t.muted).text_size(12.5).child(c.replyTo.blocks.map((b) => b.text ?? "").join(" ").slice(0, 240))));
     }
     col.child(v_flex().gap(6).child(this.section(t, ask ? "Prompt" : "Your comment"))
-      .child(div().rounded(7).border_1().border_color(t.accent).bg(t.chrome).child(Textarea.new(c.state).w_full().h(120)))
+      .child(div().rounded(7).border_1().border_color(t.accent).bg(t.chrome).child(Textarea.new(c.state).w_full().h(120).px(10).py(8)))
       .when(Boolean(c.picker), (el) => el.child(v_flex().gap(2).p(6).w(260).rounded(7).border_1().border_color(t.border).bg(t.popover)
         .child(div().px(8).pb(4).text_size(11).text_color(t.dim).child("People on this ticket"))
         .children(this.people.map((p, i) => div().px(8).py(3).rounded(5).when(i === c.picker.at, (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background)).child(p.name)))))

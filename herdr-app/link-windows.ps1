@@ -37,6 +37,8 @@ $links = [ordered]@{
   "mods\my-scratch"          = "mods\my-scratch"
   "mods\my-palette"          = "mods\my-palette"
   "mods\my-speed"            = "mods\my-speed"
+  # its own public repo, cloned next to dotfiles: fn-bruce/herdr-advent-of-code
+  "mods\advent-of-code"      = "..\..\herdr-advent-of-code\mods\advent-of-code"
 }
 
 $script:copied = @()
