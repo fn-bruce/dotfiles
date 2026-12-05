@@ -89,3 +89,13 @@ herdr-app/mods/*
 herdr-app/mods/my-*/local.json
 herdr-app/mods/my-*/*.d.ts
 herdr-app/mods/my-*/jsconfig.json
+
+# karabiner: track config + imported rules only
+karabiner/automatic_backups/
+karabiner/*.bak*
+karabiner/.claude/
+
+# opencode: skip deps and local server password
+opencode/node_modules/
+opencode/service.json
+opencode/package-lock.json

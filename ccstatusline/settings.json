@@ -1,0 +1,93 @@
+{
+  "version": 4,
+  "lines": [
+    [
+      {
+        "id": "1",
+        "type": "model",
+        "color": "cyan"
+      },
+      {
+        "id": "2",
+        "type": "separator"
+      },
+      {
+        "id": "cf70cd9f-2951-4b7a-a477-e02c3f276b7e",
+        "type": "session-usage",
+        "metadata": {
+          "invert": "false"
+        }
+      },
+      {
+        "id": "327301ab-6fcf-40af-b4d5-9c53a28daf79",
+        "type": "separator"
+      },
+      {
+        "id": "ed6b87c1-8632-4276-b2f6-8661f8610361",
+        "type": "weekly-usage"
+      },
+      {
+        "id": "821cc0eb-dcd0-4c54-8c95-7f0cc6ea13d0",
+        "type": "separator"
+      },
+      {
+        "id": "3",
+        "type": "context-length",
+        "color": "brightBlack"
+      },
+      {
+        "id": "3659df80-dad3-4d80-aa84-1a5c8718075e",
+        "type": "separator"
+      },
+      {
+        "id": "7f3eeef8-472a-4338-93c8-c9adf43ad336",
+        "type": "session-cost"
+      },
+      {
+        "id": "4",
+        "type": "separator"
+      },
+      {
+        "id": "5",
+        "type": "git-branch",
+        "color": "magenta"
+      },
+      {
+        "id": "6",
+        "type": "separator"
+      },
+      {
+        "id": "7",
+        "type": "git-changes",
+        "color": "yellow"
+      }
+    ],
+    [],
+    []
+  ],
+  "colorLevel": 3,
+  "defaultPaddingSide": "both",
+  "inheritSeparatorColors": false,
+  "globalBold": false,
+  "gitCacheTtlSeconds": 5,
+  "terminalWidthCacheTtlSeconds": 5,
+  "customCommandCacheTtlSeconds": 0,
+  "minimalistMode": false,
+  "powerline": {
+    "enabled": false,
+    "separators": [
+      ""
+    ],
+    "separatorInvertBackground": [
+      false
+    ],
+    "startCaps": [],
+    "endCaps": [],
+    "autoAlign": false,
+    "continueThemeAcrossLines": false
+  },
+  "installation": {
+    "method": "pinned",
+    "installedVersion": "2.2.34"
+  }
+}
