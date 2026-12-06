@@ -3,13 +3,15 @@
 // pane.close itself never confirms. Closing the last pane of a space's last tab would make
 // Herdr ask a second time, so that case closes the space already confirmed; when it is
 // the last space, a fresh one is opened first so Herdr never sits empty.
+// It also watches the app zoom: when it changes, it flashes the my-zoom percentage window.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, panes, focused, theme, run, window, keys, nextCommand, openOverlay, shared } from "herdr";
+import { spaces, agents, panes, focused, theme, run, window, keys, nextCommand, openOverlay, shared, settings } from "herdr";
 
 export default class MyStatus extends View {
   init(_props, cx) {
+    this.zoom = settings().zoom;
     cx.spawn(async () => {
       for (;;) {
         const c = await nextCommand();
@@ -53,6 +55,12 @@ export default class MyStatus extends View {
   }
 
   render() {
+    // Render reruns when settings change; a new zoom flashes the indicator.
+    const zoom = settings().zoom;
+    if (zoom !== this.zoom) {
+      this.zoom = zoom;
+      openOverlay({ mod: "my-zoom", kind: "window", key: "zoom-indicator", frame: "none" });
+    }
     const t = theme();
     const space = spaces().find(s => s.active);
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);

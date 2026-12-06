@@ -75,6 +75,7 @@ herdr-app/mods/*
 !herdr-app/mods/my-answer/
 !herdr-app/mods/my-brain/
 !herdr-app/mods/my-status/
+!herdr-app/mods/my-zoom/
 !herdr-app/mods/my-confirm/
 !herdr-app/mods/my-urls/
 !herdr-app/mods/my-brain-chat/
